@@ -43,7 +43,7 @@ const String _networkConnectionCode = String.fromEnvironment(
 );
 const String _networkDirectoryUrl = String.fromEnvironment(
   'AIECO_NETWORK_DIRECTORY_URL',
-  defaultValue: 'https://www.aieco.hk/api/lightmesh',
+  defaultValue: 'https://lifebuoy.aieco.hk/api/lightmesh',
 );
 const Duration _launchScreenDuration = Duration(milliseconds: 900);
 const double _nearbyRadarMeters = 5;

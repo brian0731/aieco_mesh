@@ -32,6 +32,8 @@ migrate_working_dir/
 .pub/
 /build/
 /coverage/
+/output/*.apk
+/output/*.aab
 
 # Symbolication related
 app.*.symbols

@@ -47,7 +47,7 @@ void main() {
     'one participant joins all users on both relays, including rooms',
     () => HttpOverrides.runWithHttpOverrides(() async {
       SharedPreferences.setMockInitialValues({});
-      final a = await _Relay.start();
+      final a = await _Relay.start(addRelayMetadata: true);
       final b = await _Relay.start();
       final directory = NetworkDirectoryServer({
         '582193': a.url,
@@ -394,12 +394,24 @@ Future<void> _until(
 class _RealHttpOverrides extends HttpOverrides {}
 
 class _Relay {
-  _Relay(this.server) {
+  _Relay(this.server, {required bool addRelayMetadata}) {
     server.listen((request) async {
       final socket = await WebSocketTransformer.upgrade(request);
       clients.add(socket);
       socket.listen(
         (data) {
+          if (addRelayMetadata && data is String) {
+            final packet = jsonDecode(data) as Map<String, dynamic>;
+            if (packet.containsKey('relayReceivedAt') ||
+                packet.containsKey('relaySourcePeerId')) {
+              return;
+            }
+            data = jsonEncode({
+              ...packet,
+              'relayReceivedAt': DateTime.now().toIso8601String(),
+              'relaySourcePeerId': socket.hashCode.toString(),
+            });
+          }
           packets++;
           for (final client in clients.toList()) {
             if (client.readyState == WebSocket.open) client.add(data);
@@ -414,8 +426,10 @@ class _Relay {
   final Set<WebSocket> clients = {};
   int packets = 0;
   String get url => 'ws://127.0.0.1:${server.port}/ws/light';
-  static Future<_Relay> start() async =>
-      _Relay(await HttpServer.bind(InternetAddress.loopbackIPv4, 0));
+  static Future<_Relay> start({bool addRelayMetadata = false}) async => _Relay(
+    await HttpServer.bind(InternetAddress.loopbackIPv4, 0),
+    addRelayMetadata: addRelayMetadata,
+  );
   Future<void> close() async {
     for (final socket in clients.toList()) {
       await socket.close();

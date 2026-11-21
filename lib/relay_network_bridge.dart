@@ -186,6 +186,9 @@ class RelayNetworkBridge extends ChangeNotifier {
           !_kinds.contains(decoded['kind'])) {
         return;
       }
+      // Relay stamps are added per hop and rejected if sent back to the relay.
+      decoded.remove('relayReceivedAt');
+      decoded.remove('relaySourcePeerId');
       final rawPath = decoded.remove(_pathKey);
       if (rawPath != null &&
           (rawPath is! List || rawPath.any((id) => id is! String))) {

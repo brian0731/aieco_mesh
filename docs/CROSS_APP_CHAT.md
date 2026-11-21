@@ -28,7 +28,7 @@ APP A、B 可以各自連接不同的 WebSocket relay。一位用戶接入另一
 
 ## 6 位碼配對服務部署
 
-APP 預設共用服務地址為 `https://www.aieco.hk/api/lightmesh`。對應 Nuxt API 已加入本機網站專案 `C:/xampp2023/htdocs/aiecohk/server/api/lightmesh/`；需將網站更新部署，設定 `LIGHTMESH_NETWORKS_JSON` 並重啟正式程序，才可使用。詳見該網站專案的 `server/LIGHTMESH_DIRECTORY.md`。以下獨立 Dart 服務亦可用作其他部署方式。
+APP 預設共用服務地址為 `https://lifebuoy.aieco.hk/api/lightmesh`，可查傳播光 `582193` 和社區救生圈 `952678`。以下獨立 Dart 服務可用於自設目錄。
 
 配對服務只負責查碼；聊天室訊息仍經過兩邊原有的 WebSocket relay。此 repo 提供可直接執行的 Dart HTTP 服務，管理員分配固定碼，沒有公開註冊或覆寫 API。
 

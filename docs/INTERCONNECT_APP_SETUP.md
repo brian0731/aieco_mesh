@@ -33,7 +33,7 @@ APP B：wss://APP_B_RELAY_DOMAIN/ws/light
 
 ## 第二步：在同一個查碼服務登記 A、B
 
-APP 預設使用 `https://www.aieco.hk/api/lightmesh`。使用此共用服務時，請由服務管理員登記 APP B 的碼與 relay，手機沒有服務地址或登記連接碼的設定入口。
+APP 預設使用 `https://lifebuoy.aieco.hk/api/lightmesh`。傳播光的碼為 `582193`，社區救生圈的碼為 `952678`。自設光網請由目錄管理員登記新碼與 relay。
 
 如果自行部署 Nuxt 配對 API，在執行網站的 Node 程序設定以下環境變數，把兩個佔位 relay 地址換成實際地址：
 
