@@ -16215,6 +16215,13 @@ class MeshChatService extends ChangeNotifier {
       );
     }
 
+    // Confirm accepted chat even when a retransmission was already displayed.
+    final receipt = fromOnline
+        ? RelayNetworkBridge.chatReceiptFor(packet)
+        : null;
+    if (receipt != null) {
+      unawaited(_sendPacketToOnline(receipt));
+    }
     if (!_seenMessageIds.add(messageId)) {
       return;
     }
