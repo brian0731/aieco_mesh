@@ -13,6 +13,7 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter/services.dart';
 import 'package:latlong2/latlong.dart' show LatLng;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -905,7 +906,11 @@ class _PropagationLightHomeState extends State<PropagationLightHome>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _mesh = MeshChatService();
+    _mesh = MeshChatService(
+      chatHistoryDirectory: Platform.isAndroid || Platform.isIOS
+          ? getApplicationSupportDirectory
+          : null,
+    );
     _wifiMesh = WifiMeshController();
     _radar = LightRadarController();
     _tabController = TabController(length: 4, vsync: this);
@@ -919,6 +924,7 @@ class _PropagationLightHomeState extends State<PropagationLightHome>
   Future<void> _initializeMesh() async {
     await _mesh.loadSavedDisplayName();
     await _mesh.loadModerationPreferences();
+    await _mesh.loadLocalChatHistory();
 
     if (!mounted) {
       return;
@@ -13863,6 +13869,7 @@ class MeshChatService extends ChangeNotifier {
   MeshChatService({
     Future<Socket> Function(String, int)? connectLanSocket,
     InternetAddress? lanBindAddress,
+    this._chatHistoryDirectory,
     this.enableUdpDiscovery = true,
     String onlineRelayUrl = _onlineRelayUrl,
     String networkDirectoryUrl = _networkDirectoryUrl,
@@ -13949,6 +13956,7 @@ class MeshChatService extends ChangeNotifier {
   static const Duration _chatRetryInterval = Duration(seconds: 1);
   static const Duration _pendingChatTtl = Duration(minutes: 5);
   static const int _maxPendingChats = 300;
+  static const int _maxMessages = 300;
   static const int _maxConcurrentChatRetries = 8;
   static const Duration _locationTtl = Duration(minutes: 30);
   static const String _fallbackDistrictCode = 'HK';
@@ -13997,6 +14005,12 @@ class MeshChatService extends ChangeNotifier {
   final Map<String, MeshSupply> _supplies = <String, MeshSupply>{};
   final Map<String, MeshCreditVote> _creditVotes = <String, MeshCreditVote>{};
   final List<MeshMessage> _messages = <MeshMessage>[];
+  final Future<Directory> Function()? _chatHistoryDirectory;
+  final Set<String> _localHistoryRoomIds = <String>{};
+  Future<void>? _chatHistoryLoad;
+  Future<void>? _chatHistoryWrite;
+  bool _chatHistoryDirty = false;
+  bool _deletingLocalData = false;
   final Set<String> _seenMessageIds = <String>{};
   final Set<String> _seenRoomIds = <String>{_defaultRoomId};
   final Map<String, DateTime> _lastSyncAt = <String, DateTime>{};
@@ -14409,6 +14423,116 @@ class MeshChatService extends ChangeNotifier {
     );
   }
 
+  Iterable<MeshMessage> get _syncableMessages =>
+      messages.where((message) => !message._restoredFromHistory);
+
+  Iterable<MeshMessage> get _recentSyncableMessages {
+    final eligible = _syncableMessages.toList();
+    return eligible.skip(max(0, eligible.length - 20));
+  }
+
+  Iterable<MeshRoom> get _syncableRooms =>
+      rooms.where((room) => !_localHistoryRoomIds.contains(room.id));
+
+  Future<File?> _chatHistoryFile() async {
+    final resolveDirectory = _chatHistoryDirectory;
+    if (resolveDirectory == null) return null;
+    final directory = await resolveDirectory();
+    return File.fromUri(directory.uri.resolve('lightmesh-chat-history.json'));
+  }
+
+  Future<void> loadLocalChatHistory() =>
+      _chatHistoryLoad ??= _restoreLocalChatHistory();
+
+  Future<void> _restoreLocalChatHistory() async {
+    try {
+      final file = await _chatHistoryFile();
+      if (file == null || !await file.exists()) return;
+      final data = jsonDecode(await file.readAsString());
+      if (_disposed || _deletingLocalData || data is! Map<String, dynamic>) {
+        return;
+      }
+      if (data['ownerId'] != _nodeId) return;
+      final items = data['messages'];
+      if (items is! List) return;
+
+      final restored = <MeshMessage>[];
+      for (final item in items.reversed.take(_maxMessages)) {
+        if (item is! Map<String, dynamic>) continue;
+        final message = MeshMessage._fromLocalHistory(item, _nodeId);
+        if (message == null ||
+            _hiddenMessageIds.contains(message.id) ||
+            _blockedUserIds.contains(message.senderId) ||
+            _mutedUserIds.contains(message.senderId) ||
+            _adminDeletedMessageIds.contains(message.id) ||
+            _adminDeletedRoomIds.contains(message.roomId) ||
+            !MeshContentModeration.check(message.text).allowed ||
+            !_seenMessageIds.add(message.id)) {
+          continue;
+        }
+        restored.add(message);
+      }
+      if (restored.isEmpty) return;
+      _messages.insertAll(0, restored.reversed);
+      _trimMessages();
+
+      final savedRooms = data['rooms'];
+      if (savedRooms is List) {
+        final roomIds = _messages.map((message) => message.roomId).toSet();
+        for (final entry in savedRooms.whereType<Map<String, dynamic>>()) {
+          final room = MeshRoom.fromMap(entry);
+          if (room == null ||
+              !roomIds.contains(room.id) ||
+              _rooms.containsKey(room.id)) {
+            continue;
+          }
+          _rememberRoom(room);
+          if (_rooms.containsKey(room.id)) _localHistoryRoomIds.add(room.id);
+        }
+      }
+      notifyListeners();
+    } on Object {
+      // Unreadable history must not prevent the app from starting.
+    }
+  }
+
+  Future<void> _saveLocalChatHistory() {
+    if (_chatHistoryDirectory == null || _deletingLocalData) {
+      return Future<void>.value();
+    }
+    _chatHistoryDirty = true;
+    return _chatHistoryWrite ??= _writeLocalChatHistory();
+  }
+
+  Future<void> _writeLocalChatHistory() async {
+    try {
+      await loadLocalChatHistory();
+      while (_chatHistoryDirty && !_deletingLocalData) {
+        _chatHistoryDirty = false;
+        try {
+          final file = (await _chatHistoryFile())!;
+          await file.parent.create(recursive: true);
+          final roomIds = _messages.map((message) => message.roomId).toSet();
+          final snapshot = <String, Object?>{
+            'ownerId': _nodeId,
+            'messages': _messages.map((message) => message.toPacket()).toList(),
+            'rooms': [
+              for (final room in _rooms.values)
+                if (roomIds.contains(room.id)) room.toMap(),
+            ],
+          };
+          final temporary = File('${file.path}.tmp');
+          await temporary.writeAsString(jsonEncode(snapshot), flush: true);
+          await temporary.rename(file.path);
+        } on Object {
+          // Keep the previous snapshot if the write fails. Retry on the next change.
+        }
+      }
+    } finally {
+      _chatHistoryWrite = null;
+    }
+  }
+
   Future<void> loadSavedDisplayName() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -14546,6 +14670,7 @@ class MeshChatService extends ChangeNotifier {
   }
 
   Future<bool> deleteLocalAccountAndData() async {
+    if (_deletingLocalData) return false;
     final now = DateTime.now();
     SharedPreferences? prefs;
     try {
@@ -14567,7 +14692,24 @@ class MeshChatService extends ChangeNotifier {
       // Tests and unsupported platforms may not have the preferences plugin.
     }
 
-    await stop();
+    if (_deletingLocalData) return false;
+    _deletingLocalData = true;
+    try {
+      await stop();
+      await _chatHistoryLoad;
+      final file = await _chatHistoryFile();
+      if (file != null) {
+        for (final entry in [File('${file.path}.tmp'), file]) {
+          if (await entry.exists()) await entry.delete();
+        }
+      }
+      _chatHistoryDirty = false;
+    } on Object {
+      _deletingLocalData = false;
+      _status = '暫時無法刪除本機聊天記錄，請稍後再試。';
+      notifyListeners();
+      return false;
+    }
 
     _nodeId = _newId('node');
     _displayName = _newDisplayName();
@@ -14593,6 +14735,7 @@ class MeshChatService extends ChangeNotifier {
     _activityCreationCount = 0;
     _creditVotes.clear();
     _messages.clear();
+    _localHistoryRoomIds.clear();
     _lastIncomingMessage = null;
     _incomingMessageVersion = 0;
     _seenMessageIds
@@ -14622,6 +14765,7 @@ class MeshChatService extends ChangeNotifier {
       // Tests and unsupported platforms may not have the preferences plugin.
     }
 
+    _deletingLocalData = false;
     _status = '本機帳號與資料已刪除。已建立新的光點身份，使用光之通道前需重新同意條款。';
     notifyListeners();
     return true;
@@ -14957,6 +15101,7 @@ class MeshChatService extends ChangeNotifier {
     _isRunning = false;
     _clearPendingLanChats();
     await _closeTransport();
+    await _chatHistoryWrite;
     _startFuture = null;
     _rejoiningTransport = false;
     _clearPeerPresence();
@@ -15559,6 +15704,7 @@ class MeshChatService extends ChangeNotifier {
         final previousMessageCount = _messages.length;
         _messages.removeWhere((message) => message.id == targetId);
         changed = _messages.length != previousMessageCount;
+        if (changed) unawaited(_saveLocalChatHistory());
       case 'deleteRoom':
         if (targetId == _defaultRoomId) return false;
         _adminDeletedRoomIds.add(targetId);
@@ -15566,6 +15712,8 @@ class MeshChatService extends ChangeNotifier {
         final previousRoomMessageCount = _messages.length;
         _messages.removeWhere((message) => message.roomId == targetId);
         changed = _messages.length != previousRoomMessageCount || changed;
+        _localHistoryRoomIds.remove(targetId);
+        if (changed) unawaited(_saveLocalChatHistory());
         if (_activeRoomId == targetId) _activeRoomId = _defaultRoomId;
       case 'deleteSupply':
         _adminDeletedSupplyIds.add(targetId);
@@ -15752,7 +15900,7 @@ class MeshChatService extends ChangeNotifier {
 
   Future<bool> sendMessage(String text) async {
     final clean = text.trim();
-    if (clean.isEmpty) {
+    if (clean.isEmpty || _deletingLocalData) {
       return false;
     }
     if (_mutedUserIds.contains(_nodeId)) {
@@ -15771,6 +15919,7 @@ class MeshChatService extends ChangeNotifier {
     if (!_isRunning) {
       await start();
     }
+    if (_disposed || _deletingLocalData) return false;
 
     final room = activeRoom;
     final messageId = _newId('msg');
@@ -15792,9 +15941,13 @@ class MeshChatService extends ChangeNotifier {
     _seenMessageIds.add(messageId);
     _messages.add(message);
     _trimMessages();
+    _localHistoryRoomIds.remove(room.id);
+    final saveHistory = _saveLocalChatHistory();
     notifyListeners();
 
     final delivered = await _sendPacketToNetwork(packet);
+    await saveHistory;
+    if (_disposed) return true;
     _status = _messageDeliveryStatus(delivered);
     notifyListeners();
     return true;
@@ -16066,7 +16219,7 @@ class MeshChatService extends ChangeNotifier {
           ? knownMessageIds.whereType<String>().take(300).toSet()
           : <String>{};
       sendReply(_helloPacket(reply: true, heartbeat: true));
-      for (final message in messages) {
+      for (final message in _syncableMessages) {
         if (!knownIds.contains(message.id) &&
             !_adminDeletedRoomIds.contains(message.roomId)) {
           sendReply(message.toPacket(hops: 1));
@@ -16172,7 +16325,9 @@ class MeshChatService extends ChangeNotifier {
     final messageId = _stringValue(packet['messageId']);
     final senderId = _stringValue(packet['senderId']);
     final text = _stringValue(packet['text']);
-    if (messageId == null ||
+    final roomId = _stringValue(packet['roomId']) ?? _defaultRoomId;
+    if (_deletingLocalData ||
+        messageId == null ||
         senderId == null ||
         senderId == _nodeId ||
         text == null ||
@@ -16180,6 +16335,7 @@ class MeshChatService extends ChangeNotifier {
       return;
     }
     if (_adminDeletedMessageIds.contains(messageId) ||
+        _adminDeletedRoomIds.contains(roomId) ||
         _mutedUserIds.contains(senderId)) {
       _seenMessageIds.add(messageId);
       return;
@@ -16229,7 +16385,6 @@ class MeshChatService extends ChangeNotifier {
     final sentAt =
         DateTime.tryParse(_stringValue(packet['sentAt']) ?? '') ??
         DateTime.now();
-    final roomId = _stringValue(packet['roomId']) ?? _defaultRoomId;
     final roomName = _stringValue(packet['roomName']) ?? _defaultRoomName;
     _rememberRoom(
       MeshRoom(
@@ -16256,6 +16411,7 @@ class MeshChatService extends ChangeNotifier {
     _lastIncomingMessage = message;
     _incomingMessageVersion += 1;
     _trimMessages();
+    unawaited(_saveLocalChatHistory());
     _status = '收到 $senderName 在 $roomName 的訊息，正在傳播。';
     notifyListeners();
 
@@ -16633,7 +16789,7 @@ class MeshChatService extends ChangeNotifier {
       'site': 'AIECO.HK',
       if (heartbeat) 'heartbeat': true,
       if (!heartbeat) ...{
-        'rooms': rooms.map((room) => room.toMap()).toList(),
+        'rooms': _syncableRooms.map((room) => room.toMap()).toList(),
         'activities': radarActivities
             .where(_activityPassesModeration)
             .map((activity) => activity.toMap())
@@ -17118,7 +17274,7 @@ class MeshChatService extends ChangeNotifier {
 
   Future<void> _syncRecentState(String host, int port) async {
     final packets = <Map<String, Object?>>[];
-    for (final room in rooms) {
+    for (final room in _syncableRooms) {
       packets.add(
         room.toPacket(
           senderId: _nodeId,
@@ -17130,10 +17286,7 @@ class MeshChatService extends ChangeNotifier {
     }
 
     // Send missed chat before bulk community data, on a single connection.
-    final recent = _messages.length <= 20
-        ? _messages
-        : _messages.sublist(_messages.length - 20);
-    for (final message in recent) {
+    for (final message in _recentSyncableMessages) {
       packets.add(message.toPacket(hops: 1));
     }
 
@@ -17164,7 +17317,7 @@ class MeshChatService extends ChangeNotifier {
       return;
     }
 
-    for (final room in rooms) {
+    for (final room in _syncableRooms) {
       await _sendPacketToOnline(
         room.toPacket(
           senderId: _nodeId,
@@ -17191,10 +17344,7 @@ class MeshChatService extends ChangeNotifier {
       await _sendPacketToOnline(vote.toPacket(hops: 1));
     }
 
-    final recent = _messages.length <= 20
-        ? _messages
-        : _messages.sublist(_messages.length - 20);
-    for (final message in recent) {
+    for (final message in _recentSyncableMessages) {
       await _sendPacketToOnline(message.toPacket(hops: 1));
     }
 
@@ -17342,6 +17492,7 @@ class MeshChatService extends ChangeNotifier {
     }
 
     _seenRoomIds.add(room.id);
+    _localHistoryRoomIds.remove(room.id);
     final existing = _rooms[room.id];
     if (existing == null || room.createdAt.isBefore(existing.createdAt)) {
       _rooms[room.id] = room;
@@ -17359,7 +17510,9 @@ class MeshChatService extends ChangeNotifier {
     var changed = false;
     for (final item in value.whereType<Map>()) {
       final room = MeshRoom.fromMap(Map<String, Object?>.from(item));
-      if (room == null || _rooms.containsKey(room.id)) {
+      if (room == null ||
+          (_rooms.containsKey(room.id) &&
+              !_localHistoryRoomIds.contains(room.id))) {
         continue;
       }
       _rememberRoom(room);
@@ -17648,9 +17801,13 @@ class MeshChatService extends ChangeNotifier {
     for (final userId in _blockedUserIds) {
       _removePeerById(userId);
     }
+    final previousMessageCount = _messages.length;
     _messages.removeWhere(
       (message) => _blockedUserIds.contains(message.senderId),
     );
+    if (_messages.length != previousMessageCount) {
+      unawaited(_saveLocalChatHistory());
+    }
     _supplies.removeWhere(
       (_, supply) => _blockedUserIds.contains(supply.offeredById),
     );
@@ -17674,6 +17831,7 @@ class MeshChatService extends ChangeNotifier {
 
     _seenMessageIds.add(messageId);
     unawaited(_saveHiddenMessages());
+    if (hadMessage) unawaited(_saveLocalChatHistory());
     if (notify) {
       notifyListeners();
     }
@@ -17736,9 +17894,8 @@ class MeshChatService extends ChangeNotifier {
   }
 
   void _trimMessages() {
-    const maxMessages = 300;
-    if (_messages.length > maxMessages) {
-      _messages.removeRange(0, _messages.length - maxMessages);
+    if (_messages.length > _maxMessages) {
+      _messages.removeRange(0, _messages.length - _maxMessages);
     }
   }
 
@@ -18618,7 +18775,49 @@ class MeshMessage {
     required this.text,
     required this.sentAt,
     required this.isMine,
+    this._restoredFromHistory = false,
   });
+
+  static MeshMessage? _fromLocalHistory(
+    Map<String, dynamic> packet,
+    String localNodeId,
+  ) {
+    final id = MeshChatService._stringValue(packet['messageId']);
+    final roomId = MeshChatService._stringValue(packet['roomId']);
+    final roomName = MeshChatService._stringValue(packet['roomName']);
+    final senderId = MeshChatService._stringValue(packet['senderId']);
+    final displayName = MeshChatService._stringValue(packet['senderName']);
+    final userName = MeshChatService._packetUserName(packet);
+    final text = MeshChatService._stringValue(packet['text']);
+    final sentAt = DateTime.tryParse(
+      MeshChatService._stringValue(packet['sentAt']) ?? '',
+    );
+    if (id == null ||
+        roomId == null ||
+        roomName == null ||
+        senderId == null ||
+        displayName == null ||
+        text == null ||
+        sentAt == null) {
+      return null;
+    }
+    return MeshMessage(
+      id: id,
+      roomId: roomId,
+      roomName: roomName,
+      senderId: senderId,
+      senderName: MeshChatService._identityName(
+        userName: userName,
+        displayName: displayName,
+      ),
+      senderDisplayName: displayName,
+      senderUserName: userName ?? '',
+      text: text,
+      sentAt: sentAt.toLocal(),
+      isMine: senderId == localNodeId,
+      restoredFromHistory: true,
+    );
+  }
 
   final String id;
   final String roomId;
@@ -18630,6 +18829,7 @@ class MeshMessage {
   final String text;
   final DateTime sentAt;
   final bool isMine;
+  final bool _restoredFromHistory;
 
   Map<String, Object?> toPacket({int hops = 0}) {
     final lightPointName = senderDisplayName.trim().isEmpty

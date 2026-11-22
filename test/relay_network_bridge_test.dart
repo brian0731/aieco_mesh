@@ -44,6 +44,105 @@ void main() {
   );
 
   test(
+    'chat history restores rooms offline, stays local, and is deleted with the account',
+    () => HttpOverrides.runWithHttpOverrides(() async {
+      SharedPreferences.setMockInitialValues({});
+      final directory = await Directory.systemTemp.createTemp(
+        'lightmesh-chat-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final relay = await _Relay.start();
+      final secondRelay = await _Relay.start();
+      addTearDown(relay.close);
+      addTearDown(secondRelay.close);
+
+      MeshChatService openHistory(_Relay server) {
+        final mesh = MeshChatService(
+          onlineRelayUrl: server.url,
+          chatHistoryDirectory: () async => directory,
+        );
+        addTearDown(() async {
+          await mesh.stop();
+          mesh.dispose();
+        });
+        return mesh;
+      }
+
+      final first = openHistory(relay);
+      final peer = MeshChatService(onlineRelayUrl: relay.url);
+      addTearDown(() async {
+        await peer.stop();
+        peer.dispose();
+      });
+      await first.loadSavedDisplayName();
+      await Future.wait([first.start(), peer.start()]);
+      expect(first.createRoom('本機記錄測試'), isTrue);
+      final roomId = first.activeRoom.id;
+      expect(await first.sendMessage('我傳出的訊息'), isTrue);
+      await _until(() => peer.rooms.any((room) => room.id == roomId));
+      peer.setActiveRoom(roomId);
+      expect(await peer.sendMessage('我收到的訊息'), isTrue);
+      expect(await peer.sendMessage('要隱藏的訊息'), isTrue);
+      await _until(() => first.messages.length == 3);
+      first.deleteMessageFromFeed(first.messages.last.id);
+      await first.stop();
+
+      final reopened = openHistory(secondRelay);
+      await reopened.loadSavedDisplayName();
+      await reopened.loadModerationPreferences();
+      await reopened.loadLocalChatHistory();
+      expect(reopened.onlineConnected, isFalse);
+      expect(
+        reopened.rooms.singleWhere((room) => room.id == roomId).name,
+        '本機記錄測試',
+      );
+      reopened.setActiveRoom(roomId);
+      expect(reopened.activeRoomMessages.map((message) => message.text), [
+        '我傳出的訊息',
+        '我收到的訊息',
+      ]);
+      expect(reopened.activeRoomMessages.map((message) => message.isMine), [
+        true,
+        false,
+      ]);
+      expect(reopened.incomingMessageVersion, 0);
+
+      final observer = await WebSocket.connect(secondRelay.url);
+      addTearDown(observer.close);
+      final packets = <Map<String, dynamic>>[];
+      observer.listen(
+        (data) =>
+            packets.add(jsonDecode(data as String) as Map<String, dynamic>),
+      );
+      await reopened.start();
+      reopened.setActiveRoom('room:main');
+      expect(await reopened.sendMessage('重新連線後的新訊息'), isTrue);
+      await _until(
+        () => packets.any((packet) => packet['text'] == '重新連線後的新訊息'),
+      );
+      expect(packets.where((packet) => packet['roomId'] == roomId), isEmpty);
+      expect(
+        packets.where(
+          (packet) =>
+              (packet['rooms'] as List?)?.any(
+                (room) => room['roomId'] == roomId,
+              ) ??
+              false,
+        ),
+        isEmpty,
+      );
+
+      expect(await reopened.deleteLocalAccountAndData(), isTrue);
+      expect(await directory.list().isEmpty, isTrue);
+      final fresh = openHistory(secondRelay);
+      await fresh.loadSavedDisplayName();
+      await fresh.loadLocalChatHistory();
+      expect(fresh.messages, isEmpty);
+      expect(fresh.rooms.map((room) => room.id), ['room:main']);
+    }, _RealHttpOverrides()),
+  );
+
+  test(
     'one participant joins all users on both relays, including rooms',
     () => HttpOverrides.runWithHttpOverrides(() async {
       SharedPreferences.setMockInitialValues({});
