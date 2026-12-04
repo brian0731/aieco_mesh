@@ -1062,6 +1062,87 @@ void main() {
     expect(find.text('https://www.aieco.hk'), findsNothing);
   });
 
+  for (final (platform, storeUrl) in const [
+    (
+      TargetPlatform.iOS,
+      'https://apps.apple.com/us/app/%E7%A4%BE%E5%8D%80%E6%95%91%E7%94%9F%E5%9C%88-%E6%99%82%E9%96%93%E9%8A%80%E8%A1%8C/id6837667547',
+    ),
+    (
+      TargetPlatform.android,
+      'https://play.google.com/store/apps/details?id=aieco.light.lifebuoy',
+    ),
+  ]) {
+    testWidgets(
+      'community links fit one row and open the right URLs on $platform',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({
+          'mesh.eulaAcceptedAt': DateTime.utc(2026).toIso8601String(),
+        });
+        tester.view.physicalSize = const Size(320, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final copiedUrls = <String>[];
+        final messenger = tester.binding.defaultBinaryMessenger;
+        // On desktop test hosts the launcher copies the URL as its fallback.
+        messenger.setMockMethodCallHandler(SystemChannels.platform, (
+          call,
+        ) async {
+          if (call.method == 'Clipboard.setData') {
+            copiedUrls.add((call.arguments as Map)['text'] as String);
+          }
+          return null;
+        });
+        addTearDown(
+          () =>
+              messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+        );
+
+        await tester.pumpWidget(
+          const PropagationLightApp(autoStart: false, enableWebView: false),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('社區資訊'));
+        await tester.pumpAndSettle();
+
+        final icons = [
+          Icons.schedule_outlined,
+          Icons.volunteer_activism_outlined,
+          Icons.forum_outlined,
+          Icons.map_outlined,
+        ];
+        final shortcuts = icons
+            .map(
+              (icon) => find.descendant(
+                of: find
+                    .ancestor(
+                      of: find.text('時間銀行'),
+                      matching: find.byType(IntrinsicHeight),
+                    )
+                    .first,
+                matching: find.byIcon(icon),
+              ),
+            )
+            .toList();
+        final centers = shortcuts.map(tester.getCenter).toList();
+        expect(centers.map((center) => center.dy).toSet(), hasLength(1));
+        expect(centers.map((center) => center.dx).toSet(), hasLength(4));
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(find.text('時間銀行'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('互助求援'));
+        await tester.pumpAndSettle();
+        expect(copiedUrls, [
+          storeUrl,
+          'https://www.aieco.hk/community/lifebuoy',
+        ]);
+      },
+      variant: TargetPlatformVariant.only(platform),
+    );
+  }
+
   testWidgets('network page exposes three user support links', (
     WidgetTester tester,
   ) async {

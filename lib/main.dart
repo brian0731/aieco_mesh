@@ -23,6 +23,10 @@ import 'network_pairing_client.dart';
 
 const String _aiecoWebUrl = 'https://www.aieco.hk';
 const String _communityLifebuoyUrl = 'https://www.aieco.hk/community/lifebuoy';
+const String _timeBankAppStoreUrl =
+    'https://apps.apple.com/us/app/%E7%A4%BE%E5%8D%80%E6%95%91%E7%94%9F%E5%9C%88-%E6%99%82%E9%96%93%E9%8A%80%E8%A1%8C/id6837667547';
+const String _timeBankGooglePlayUrl =
+    'https://play.google.com/store/apps/details?id=aieco.light.lifebuoy';
 const String _communityWallUrl = 'https://www.aieco.hk/community/wall';
 const String _communityShareUrl = 'https://www.aieco.hk/community/share';
 const String whatsAppSupportUrl =
@@ -2873,22 +2877,37 @@ class _CommunityLinkGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const SizedBox(
-      height: 96,
+    final timeBankUrl = switch (Theme.of(context).platform) {
+      TargetPlatform.iOS => _timeBankAppStoreUrl,
+      TargetPlatform.android => _timeBankGooglePlayUrl,
+      _ => _communityLifebuoyUrl,
+    };
+
+    return IntrinsicHeight(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Expanded(
             child: _CommunityLinkTile(
+              icon: Icons.schedule_outlined,
+              color: const Color(0xFF5E35B1),
+              title: '社區救生圈',
+              body: '時間銀行',
+              url: timeBankUrl,
+            ),
+          ),
+          const SizedBox(width: 6),
+          const Expanded(
+            child: _CommunityLinkTile(
               icon: Icons.volunteer_activism_outlined,
               color: Color(0xFFB71C1C),
-              title: '社區救生圈',
+              title: '社區互助',
               body: '互助求援',
               url: _communityLifebuoyUrl,
             ),
           ),
-          SizedBox(width: 8),
-          Expanded(
+          const SizedBox(width: 6),
+          const Expanded(
             child: _CommunityLinkTile(
               icon: Icons.forum_outlined,
               color: Color(0xFF00695C),
@@ -2897,8 +2916,8 @@ class _CommunityLinkGrid extends StatelessWidget {
               url: _communityWallUrl,
             ),
           ),
-          SizedBox(width: 8),
-          Expanded(
+          const SizedBox(width: 6),
+          const Expanded(
             child: _CommunityLinkTile(
               icon: Icons.map_outlined,
               color: Color(0xFF1565C0),
@@ -2939,10 +2958,10 @@ class _CommunityLinkTile extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(8),
         onTap: () => unawaited(_openExternalUrl(context, url)),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 96),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
           child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Container(
                 width: 34,
@@ -2956,10 +2975,10 @@ class _CommunityLinkTile extends StatelessWidget {
               const SizedBox(height: 7),
               LocalizedText(
                 title,
-                maxLines: 1,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
                   color: _communityInfoInk,
                   fontWeight: FontWeight.w900,
                   height: 1.12,
@@ -2968,7 +2987,7 @@ class _CommunityLinkTile extends StatelessWidget {
               const SizedBox(height: 2),
               LocalizedText(
                 body,
-                maxLines: 1,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(
