@@ -2608,7 +2608,7 @@ class _CommunityInfoTabPage extends StatelessWidget {
 
   static const _aedMapUrl =
       'https://www.google.com/maps/d/u/0/viewer?mid=1ufgVocWH6anSLW3jvn6ic5UOq5034WPW';
-  static const _lightMeshTutorialUrl =
+  static const _lightMeshIntroUrl =
       'https://www.youtube.com/watch?v=q94Pgn1gSVc';
 
   Future<void> _openAedMap(BuildContext context) {
@@ -2644,10 +2644,10 @@ class _CommunityInfoTabPage extends StatelessWidget {
                     FilledButton.icon(
                       key: const ValueKey('light-mesh-tutorial-button'),
                       onPressed: () => unawaited(
-                        _openExternalUrl(context, _lightMeshTutorialUrl),
+                        _openExternalUrl(context, _lightMeshIntroUrl),
                       ),
                       icon: const Icon(Icons.play_circle_outline, size: 20),
-                      label: const LocalizedText('光網連接教學影片'),
+                      label: const LocalizedText('LightMesh 介紹'),
                       style: FilledButton.styleFrom(
                         backgroundColor: const Color(0xFF0D7C66),
                         foregroundColor: Colors.white,
@@ -2655,6 +2655,47 @@ class _CommunityInfoTabPage extends StatelessWidget {
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(8),
                         ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    const IntrinsicHeight(
+                      key: ValueKey('offline-tutorial-row'),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(
+                            child: _CommunityLinkTile(
+                              icon: Icons.bluetooth,
+                              color: Color(0xFF5E35B1),
+                              title: '無網藍牙 Mesh',
+                              body: '連接教學',
+                              url:
+                                  'https://youtu.be/yY4_Wfi0-_E?si=1qImR4qdSQArN18X',
+                            ),
+                          ),
+                          SizedBox(width: 6),
+                          Expanded(
+                            child: _CommunityLinkTile(
+                              icon: Icons.wifi_tethering,
+                              color: Color(0xFF0D7C66),
+                              title: '無網 WiFi Mesh',
+                              body: '連接教學',
+                              url:
+                                  'https://youtu.be/f6dTglPsA-Y?si=UN_0cwPsaaupbSqX',
+                            ),
+                          ),
+                          SizedBox(width: 6),
+                          Expanded(
+                            child: _CommunityLinkTile(
+                              icon: Icons.wifi,
+                              color: Color(0xFF1565C0),
+                              title: '無網同一 WiFi 內網',
+                              body: '連接教學',
+                              url:
+                                  'https://youtu.be/XGN7e59rjXM?si=fWfwE4w12CwGJ2UR',
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     const SizedBox(height: 10),

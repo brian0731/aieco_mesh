@@ -1143,6 +1143,72 @@ void main() {
     );
   }
 
+  testWidgets('community tutorials fit one row and open their videos', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      'mesh.eulaAcceptedAt': DateTime.utc(2026).toIso8601String(),
+    });
+    tester.view.physicalSize = const Size(320, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final copiedUrls = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copiedUrls.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    await tester.pumpWidget(
+      const PropagationLightApp(autoStart: false, enableWebView: false),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('社區資訊'));
+    await tester.pumpAndSettle();
+
+    final intro = find.text('LightMesh 介紹');
+    final row = find.byKey(const ValueKey('offline-tutorial-row'));
+    expect(
+      tester.getTopLeft(row).dy,
+      greaterThan(tester.getBottomLeft(intro).dy),
+    );
+    final icons = [Icons.bluetooth, Icons.wifi_tethering, Icons.wifi];
+    final centers = icons.map((icon) {
+      return tester.getCenter(
+        find.descendant(of: row, matching: find.byIcon(icon)),
+      );
+    }).toList();
+    expect(centers.map((center) => center.dy).toSet(), hasLength(1));
+    expect(
+      centers.map((center) => center.dx),
+      orderedEquals(centers.map((center) => center.dx).toList()..sort()),
+    );
+
+    for (final label in [
+      intro,
+      find.text('無網藍牙 Mesh'),
+      find.text('無網 WiFi Mesh'),
+      find.text('無網同一 WiFi 內網'),
+    ]) {
+      await tester.tap(label);
+      await tester.pumpAndSettle();
+    }
+    expect(copiedUrls, [
+      'https://www.youtube.com/watch?v=q94Pgn1gSVc',
+      'https://youtu.be/yY4_Wfi0-_E?si=1qImR4qdSQArN18X',
+      'https://youtu.be/f6dTglPsA-Y?si=UN_0cwPsaaupbSqX',
+      'https://youtu.be/XGN7e59rjXM?si=fWfwE4w12CwGJ2UR',
+    ]);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('network page exposes three user support links', (
     WidgetTester tester,
   ) async {
