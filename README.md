@@ -30,9 +30,12 @@ https://play.google.com/store/apps/details?id=aieco.light.mesh
 - LINE https://line.me/ti/p/7elEusTH6q
 - QQ頻道 https://pd.qq.com/s/fasn44zz5?b=5
 
-## 光網連接教學:
-https://www.youtube.com/watch?v=q94Pgn1gSVc
+## 光網連接教學
 
+- [LightMesh 介紹](https://www.youtube.com/watch?v=q94Pgn1gSVc)
+- [無網藍牙 Mesh 連接教學](https://youtu.be/yY4_Wfi0-_E?si=1qImR4qdSQArN18X)
+- [無網 WiFi Mesh 連接教學](https://youtu.be/f6dTglPsA-Y?si=UN_0cwPsaaupbSqX)
+- [無網同一 WiFi 內網連接教學](https://youtu.be/XGN7e59rjXM?si=fWfwE4w12CwGJ2UR)
 
 ## 文件
 
